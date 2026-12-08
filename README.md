@@ -6,12 +6,6 @@ BatteryTwin replaces passive, backward-looking OS battery estimates ("hours rema
 
 ---
 
-## Solution Architecture
-
-![BatteryTwin Solution Architecture](batterytwin_architecture.png)
-
----
-
 ## Core Capabilities
 
 ### 01 · Live Twin (`lib/ui/screens/twin_dashboard_screen.dart`)
@@ -73,7 +67,6 @@ BatteryTwin/
 │       ├── screens/                # Home, Plan, Runner, Proof, Model Card, Mission Receipt
 │       └── widgets/                # Fan chart, Lever waterfall, Ablation table, Reliability diagram, Badges
 ├── test/                           # 27 automated unit & widget tests across 9 suites
-├── batterytwin_architecture.png    # Solution architecture diagram
 ├── pubspec.yaml
 └── README.md
 ```
