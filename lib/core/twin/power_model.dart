@@ -21,6 +21,7 @@ class ActiveWorkloadState {
     required this.temperatureC,
     this.syncDeferred = false,
     this.analyticsThrottled = false,
+    this.activeSyncTransfer = false,
   });
 
   final bool screenOn;
@@ -38,6 +39,7 @@ class ActiveWorkloadState {
   final double temperatureC;
   final bool syncDeferred;
   final bool analyticsThrottled;
+  final bool activeSyncTransfer;
 
   ActiveWorkloadState copyWith({
     bool? screenOn,
@@ -55,6 +57,7 @@ class ActiveWorkloadState {
     double? temperatureC,
     bool? syncDeferred,
     bool? analyticsThrottled,
+    bool? activeSyncTransfer,
   }) {
     return ActiveWorkloadState(
       screenOn: screenOn ?? this.screenOn,
@@ -72,6 +75,7 @@ class ActiveWorkloadState {
       temperatureC: temperatureC ?? this.temperatureC,
       syncDeferred: syncDeferred ?? this.syncDeferred,
       analyticsThrottled: analyticsThrottled ?? this.analyticsThrottled,
+      activeSyncTransfer: activeSyncTransfer ?? this.activeSyncTransfer,
     );
   }
 
@@ -197,8 +201,9 @@ class PowerModel {
   /// Predicts total power draw (mW) from physics component terms + interaction residual.
   static double predictPowerMw(
     PowerFingerprint fp,
-    ActiveWorkloadState state,
-  ) {
+    ActiveWorkloadState state, {
+    bool useInteractionPenalty = true,
+  }) {
     var total = fp.baselineIdleMw;
 
     if (state.screenOn) {
@@ -236,7 +241,10 @@ class PowerModel {
       NetworkKind.cellular5g => fp.network5gMw,
       NetworkKind.offline => 0.0,
     };
-    if (state.syncDeferred && state.networkType != NetworkKind.offline) {
+    if (state.activeSyncTransfer && state.networkType != NetworkKind.offline) {
+      // Active HTTPS payload transfer elevates radio tail & RF power
+      netPower *= 1.45;
+    } else if (state.syncDeferred && state.networkType != NetworkKind.offline) {
       netPower *= 0.72;
     }
     total += netPower;
@@ -249,7 +257,8 @@ class PowerModel {
     }
 
     // Non-linear interaction residual: GPS + 5G + bright screen causes modem/display co-heating
-    if (state.gpsActive &&
+    if (useInteractionPenalty &&
+        state.gpsActive &&
         state.networkType == NetworkKind.cellular5g &&
         state.screenOn &&
         state.brightness >= 0.70) {
@@ -264,7 +273,11 @@ class PowerModel {
     return total.clamp(80.0, 12000.0);
   }
 
-  static double predictSampleMw(PowerFingerprint fp, TelemetrySample sample) {
+  static double predictSampleMw(
+    PowerFingerprint fp,
+    TelemetrySample sample, {
+    bool useInteractionPenalty = true,
+  }) {
     return predictPowerMw(
       fp,
       ActiveWorkloadState(
@@ -282,6 +295,7 @@ class PowerModel {
         hotspotActive: false,
         temperatureC: sample.temperatureC,
       ),
+      useInteractionPenalty: useInteractionPenalty,
     );
   }
 

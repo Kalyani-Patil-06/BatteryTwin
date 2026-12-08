@@ -5,6 +5,7 @@ import '../../core/models/lever_action.dart';
 import '../../core/models/mission_contract.dart';
 import '../../core/state/twin_controller.dart';
 import '../../main.dart';
+import '../widgets/data_source_badge.dart';
 import '../widgets/fan_chart_widget.dart';
 import '../widgets/lever_waterfall_widget.dart';
 import '../widgets/section_header.dart';
@@ -94,7 +95,7 @@ class SimulatorScreen extends ConsumerWidget {
                         },
                 ),
 
-                // Charger ETA
+                // Charger ETA (Manual vs Learned)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -103,22 +104,100 @@ class SimulatorScreen extends ConsumerWidget {
                       style: TextStyle(
                           fontSize: 13, color: AppColors.textSecondary),
                     ),
-                    Text(
-                      '${contract.chargerAvailableAtMinute} min',
-                      style: const TextStyle(
-                          fontSize: 13.5, fontWeight: FontWeight.w700),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          if (state.seededChargerHistory)
+                            const DataSourceBadge(
+                              source: DataSourceKind.seededDemoData,
+                            ),
+                          Text(
+                            state.useLearnedCharger &&
+                                    state.chargerDistribution.hasSufficientHistory
+                                ? 'Learned (${state.chargerDistribution.peakClockLabel})'
+                                : '${contract.chargerAvailableAtMinute} min',
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-                Slider(
-                  value: contract.chargerAvailableAtMinute.toDouble(),
-                  min: 60,
-                  max: 180,
-                  divisions: 12,
-                  onChanged: (v) => ctrl.updateContract(
-                    contract.copyWith(chargerAvailableAtMinute: v.round()),
+                if (!state.useLearnedCharger ||
+                    !state.chargerDistribution.hasSufficientHistory)
+                  Slider(
+                    value: contract.chargerAvailableAtMinute
+                        .clamp(60, 240)
+                        .toDouble(),
+                    min: 60,
+                    max: 240,
+                    divisions: 18,
+                    onChanged: (v) => ctrl.updateContract(
+                      contract.copyWith(chargerAvailableAtMinute: v.round()),
+                      debounced: true,
+                    ),
                   ),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: AppColors.pillTrack,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _MiniChoice(
+                            label: 'Manual',
+                            selected: !state.useLearnedCharger,
+                            onTap: () => ctrl.toggleLearnedCharger(false),
+                          ),
+                          _MiniChoice(
+                            label: 'Learned',
+                            selected: state.useLearnedCharger,
+                            onTap: () => ctrl.toggleLearnedCharger(true),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Seeded demo history',
+                          style: TextStyle(
+                              fontSize: 11.5, color: AppColors.textSecondary),
+                        ),
+                        Switch(
+                          value: state.seededChargerHistory,
+                          onChanged: ctrl.toggleSeededChargerHistory,
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
+                if (state.useLearnedCharger)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      state.chargerDistribution.hasSufficientHistory
+                          ? 'Learned: you usually plug in around ${state.chargerDistribution.peakClockLabel} (${state.chargerDistribution.observedPlugIns} transitions).'
+                          : 'Not enough history yet (${state.chargerDistribution.observedPlugIns}/5 plug-ins) — using slider fallback.',
+                      style: const TextStyle(
+                          fontSize: 11.5, color: AppColors.textSecondary),
+                    ),
+                  ),
 
                 const SizedBox(height: 6),
                 // Editable activity segments
@@ -359,9 +438,23 @@ class SimulatorScreen extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 2),
-                const Text(
-                  'Battery remaining to charger',
-                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        state.isForecastUpdating
+                            ? 'Updating Monte Carlo rollouts...'
+                            : 'Battery remaining to charger',
+                        style: const TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const DataSourceBadge(
+                      source: DataSourceKind.simulatedCalibratedTwin,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 FanChartWidget(
@@ -375,7 +468,10 @@ class SimulatorScreen extends ConsumerWidget {
                           : null,
                 ),
                 const SizedBox(height: 14),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     FilledButton.tonal(
                       onPressed: state.timeWarpPlaying
@@ -394,7 +490,6 @@ class SimulatorScreen extends ConsumerWidget {
                             fontWeight: FontWeight.w700, fontSize: 12.5),
                       ),
                     ),
-                    const SizedBox(width: 8),
                     GestureDetector(
                       onTap: () =>
                           ctrl.toggleSurpriseDrift(!state.surpriseDriftInjected),
@@ -441,13 +536,24 @@ class SimulatorScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Lever waterfall',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Lever waterfall',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: 8),
+                    DataSourceBadge(
+                      source: DataSourceKind.simulatedCalibratedTwin,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 2),
                 const Text(
@@ -557,7 +663,7 @@ class SimulatorScreen extends ConsumerWidget {
     list[idx] = list[idx].copyWith(
       durationMinutes: (list[idx].durationMinutes + delta).clamp(5, 120),
     );
-    ctrl.updateContract(contract.copyWith(segments: list));
+    ctrl.updateContract(contract.copyWith(segments: list), debounced: true);
   }
 }
 

@@ -27,8 +27,11 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(twinControllerProvider);
-    final safePct = state.policyPlan.optimizedForecast.successPercent;
+    final safePct = ref.watch(
+      twinControllerProvider.select(
+        (s) => s.policyPlan.optimizedForecast.successPercent,
+      ),
+    );
 
     return Scaffold(
       appBar: AppBar(

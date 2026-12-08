@@ -24,6 +24,12 @@ class PolicyBenchmarkBars extends StatelessWidget {
         '${report.conventional.medianTimeToCutoffMinutes.round()} min',
       ),
       (
+        'Smart Reactive',
+        report.smartReactive.successPercent,
+        const Color(0xFFD97706),
+        '${report.smartReactive.medianTimeToCutoffMinutes.round()} min',
+      ),
+      (
         'BatteryTwin',
         report.batteryTwin.successPercent,
         AppColors.primary,

@@ -7,8 +7,10 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../core/models/mission_contract.dart';
 import '../../core/state/twin_controller.dart';
+import '../../core/twin/experiment_protocol.dart';
 import '../../main.dart';
 import '../widgets/section_header.dart';
+import 'mission_receipt_screen.dart';
 
 class MissionRunnerScreen extends ConsumerStatefulWidget {
   const MissionRunnerScreen({super.key});
@@ -115,7 +117,10 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
         enableAudio: false,
       );
       await controller.initialize();
-      if (!mounted) return;
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
       _cameraController = controller;
       ctrl.setRunnerHardwareState(cameraActive: true);
       setState(() => _cameraNote = null);
@@ -129,8 +134,13 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(twinControllerProvider);
     final ctrl = ref.read(twinControllerProvider.notifier);
+    final activeRecorderCtrl = ctrl.activeVideoController;
 
-    final elapsedFormatted = _formatDuration(state.missionElapsedSeconds);
+    final elapsedFormatted = _formatDuration(
+      state.experimentRunning
+          ? state.experimentElapsedSeconds
+          : state.missionElapsedSeconds,
+    );
     final isDrifting = state.driftAssessment.isDrifting;
 
     return ListView(
@@ -153,34 +163,48 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: AppColors.darkSurfaceMuted,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      state.missionRunning
-                          ? Icons.bolt_rounded
-                          : Icons.hourglass_bottom_rounded,
-                      size: 13,
-                      color: AppColors.mintText,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: AppColors.darkSurfaceMuted,
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                    const SizedBox(width: 5),
-                    Text(
-                      state.missionRunning ? 'Active' : 'Standby',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.mintText,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          state.missionRunning || state.experimentRunning
+                              ? Icons.bolt_rounded
+                              : Icons.hourglass_bottom_rounded,
+                          size: 13,
+                          color: AppColors.mintText,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          state.experimentRunning
+                              ? 'Experiment (${state.selectedExperimentArm.shortCode})'
+                              : (state.missionRunning ? 'Active' : 'Standby'),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.mintText,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  Text(
+                    'Segs: ${state.recordingSegmentCount} • ${state.recordingQualityLabel}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.white.withValues(alpha: 0.72),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 14),
               Text(
@@ -204,47 +228,121 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    if (state.missionRunning) {
-                      await _toggleGps(false);
-                      await _toggleCamera(false);
-                      await ctrl.stopMissionRunner();
-                    } else {
-                      await ctrl.startMissionRunner();
-                      await _toggleGps(true);
-                    }
-                  },
-                  icon: Icon(
-                    state.missionRunning
-                        ? Icons.stop_rounded
-                        : Icons.play_arrow_outlined,
-                    size: 18,
-                  ),
-                  label: Text(
-                    state.missionRunning ? 'Stop Mission' : 'Start Mission',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor:
-                        state.missionRunning ? AppColors.danger : Colors.white,
-                    foregroundColor: state.missionRunning
-                        ? Colors.white
-                        : AppColors.textPrimary,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      onPressed: state.experimentRunning
+                          ? null
+                          : () async {
+                              if (state.missionRunning) {
+                                await _toggleGps(false);
+                                final receipt = await ctrl.stopMissionRunner();
+                                if (!context.mounted) return;
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        MissionReceiptScreen(receipt: receipt),
+                                  ),
+                                );
+                              } else {
+                                await _toggleCamera(false);
+                                final recErr =
+                                    await ctrl.startMissionRunner(recordVideo: true);
+                                await _toggleGps(true);
+                                if (recErr != null && context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Video recording note: $recErr'),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                      icon: Icon(
+                        state.missionRunning
+                            ? Icons.stop_rounded
+                            : Icons.play_arrow_outlined,
+                        size: 18,
+                      ),
+                      label: Text(
+                        state.missionRunning ? 'Stop Mission' : 'Start Mission',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: state.missionRunning
+                            ? AppColors.danger
+                            : Colors.white,
+                        foregroundColor: state.missionRunning
+                            ? Colors.white
+                            : AppColors.textPrimary,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () async {
+                        await _toggleGps(false);
+                        await _toggleCamera(false);
+                        final receipt = await ctrl.triggerShutdownGuard(
+                          reason: 'Test Guard triggered manually.',
+                        );
+                        if (!context.mounted) return;
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                MissionReceiptScreen(receipt: receipt),
+                          ),
+                        );
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.darkSurfaceMuted,
+                        foregroundColor: AppColors.mintText,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text(
+                        'Test Guard',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 12.5),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
         const SizedBox(height: 12),
+
+        if (state.lastGuardMessage != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.mintSoft,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.mintBorder),
+              ),
+              child: Text(
+                state.lastGuardMessage!,
+                style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primary),
+              ),
+            ),
+          ),
 
         // Live Drift Alert Banner
         Container(
@@ -253,8 +351,7 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
             color: isDrifting ? AppColors.dangerSoft : AppColors.mintSoft,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color:
-                  isDrifting ? AppColors.dangerBorder : AppColors.mintBorder,
+              color: isDrifting ? AppColors.dangerBorder : AppColors.mintBorder,
             ),
           ),
           child: Row(
@@ -278,8 +375,7 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
-                        color:
-                            isDrifting ? AppColors.danger : AppColors.primary,
+                        color: isDrifting ? AppColors.danger : AppColors.primary,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -301,7 +397,7 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
         const SizedBox(height: 16),
 
         const Text(
-          'Live knobs',
+          'Live knobs & queues',
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w700,
@@ -310,7 +406,6 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
         ),
         const SizedBox(height: 10),
 
-        // 2x2 Live Knobs Grid
         Row(
           children: [
             Expanded(
@@ -335,18 +430,259 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
           children: [
             Expanded(
               child: _KnobCard(
-                label: 'Video quality',
-                value: state.videoPreset.label,
+                label: 'Video segment',
+                value: state.recordingQualityLabel,
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: _KnobCard(
-                label: 'Sync paused',
-                value: state.syncDeferred ? 'Yes' : 'No',
+                label: 'Sync queue',
+                value:
+                    '${state.syncDeferred ? "Paused" : "Active"} • ${state.syncQueueDepth} queued (${state.syncOldestAgeSeconds}s) • ${state.syncCompletedCount} sent',
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 12),
+
+        // Recording & Sync Toggles
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Column(
+              children: [
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Delete recordings after mission',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  value: state.deleteRecordingsAfterMission,
+                  onChanged: ctrl.setDeleteRecordingsAfterMission,
+                ),
+                const Divider(height: 1, color: AppColors.cardBorder),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Pause background sync (defer transfers)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  value: state.syncDeferred,
+                  onChanged: state.experimentRunning
+                      ? null
+                      : ctrl.setManualSyncDeferred,
+                ),
+                const Divider(height: 1, color: AppColors.cardBorder),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Use local loopback for synthetic sync (zero internet)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  value: state.syncUseLoopback,
+                  onChanged: ctrl.setSyncUseLoopback,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // WP-4 Live A/B Experiment Card
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Live A/B experiment',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'Next: ${state.experimentStats.suggestedNextArm.shortCode}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Scripted B0=70% screen, GPS, MP4 segments, 60s sync.',
+                  style:
+                      TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Arm A · Unmanaged',
+                            style: TextStyle(fontSize: 11.5)),
+                        selected: state.selectedExperimentArm ==
+                            ExperimentArm.armAUnmanaged,
+                        onSelected: state.experimentRunning
+                            ? null
+                            : (_) => ctrl.setSelectedExperimentArm(
+                                ExperimentArm.armAUnmanaged),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Arm B · BatteryTwin',
+                            style: TextStyle(fontSize: 11.5)),
+                        selected: state.selectedExperimentArm ==
+                            ExperimentArm.armBBatteryTwin,
+                        onSelected: state.experimentRunning
+                            ? null
+                            : (_) => ctrl.setSelectedExperimentArm(
+                                ExperimentArm.armBBatteryTwin),
+                      ),
+                    ),
+                  ],
+                ),
+                if (state.selectedExperimentArm ==
+                    ExperimentArm.armBBatteryTwin) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    state.policyPlan.selectedLevers.isEmpty
+                        ? '0 levers planned at ${state.effectiveStartingSoc.round()}% SOC — tighten Charger ETA / durations on Plan tab so Arm B saves power.'
+                        : 'Arm B will apply ${state.policyPlan.selectedLevers.length} planned lever(s) (+${state.policyPlan.totalMinutesGained.round()} min est.).',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: state.policyPlan.selectedLevers.isEmpty
+                          ? AppColors.danger
+                          : AppColors.primary,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Run duration',
+                        style: TextStyle(
+                            fontSize: 12.5, color: AppColors.textSecondary)),
+                    Text('${state.experimentDurationMinutes} min',
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  ],
+                ),
+                Slider(
+                  value: state.experimentDurationMinutes.toDouble(),
+                  min: 10,
+                  max: 60,
+                  divisions: 10,
+                  onChanged: state.experimentRunning
+                      ? null
+                      : (v) => ctrl.setExperimentDurationMinutes(v.round()),
+                ),
+                const Text(
+                  'Pre-flight protocol (required)',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ...state.preflight.items.map(
+                  (item) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Icon(
+                          item.passed
+                              ? Icons.check_circle_rounded
+                              : Icons.cancel_rounded,
+                          size: 15,
+                          color:
+                              item.passed ? AppColors.primary : AppColors.danger,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${item.title}: ${item.detail}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: item.passed
+                                  ? AppColors.textSecondary
+                                  : AppColors.danger,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: state.userConfirmedNoHeavyApps,
+                  onChanged: state.experimentRunning
+                      ? null
+                      : (v) => ctrl.setUserConfirmedNoHeavyApps(v ?? false),
+                  title: const Text(
+                    'Confirm no other heavy apps are open',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: state.experimentRunning
+                        ? () async {
+                            await _toggleGps(false);
+                            await ctrl.stopExperimentRun();
+                          }
+                        : (state.preflight.allPassed && !state.missionRunning
+                            ? () async {
+                                await _toggleCamera(false);
+                                await _toggleGps(true);
+                                final err = await ctrl.startExperimentRun();
+                                if (err != null) {
+                                  await _toggleGps(false);
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(err)),
+                                  );
+                                }
+                              }
+                            : null),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: state.experimentRunning
+                          ? AppColors.danger
+                          : AppColors.darkSurface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: Text(
+                      state.experimentRunning
+                          ? 'Stop Experiment & Save'
+                          : 'Start ${state.selectedExperimentArm.shortCode} Run',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
         const SizedBox(height: 14),
 
@@ -371,8 +707,7 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
                     Expanded(
                       child: _TestButton(
                         icon: Icons.my_location_rounded,
-                        label:
-                            state.gpsRunnerActive ? 'Stop GPS' : 'GPS Test',
+                        label: state.gpsRunnerActive ? 'Stop GPS' : 'GPS Test',
                         active: state.gpsRunnerActive,
                         onTap: () => _toggleGps(!state.gpsRunnerActive),
                       ),
@@ -405,9 +740,25 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
                     height: 165,
                     width: double.infinity,
                     color: AppColors.darkSurface,
-                    child: _buildCameraBox(state),
+                    child: _buildCameraBox(state, activeRecorderCtrl),
                   ),
                 ),
+                if (state.missionReceipts.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => MissionReceiptScreen(
+                            receipt: state.missionReceipts.first,
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                    label: const Text('View Latest Mission Receipt'),
+                  ),
+                ],
               ],
             ),
           ),
@@ -416,7 +767,10 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
     );
   }
 
-  Widget _buildCameraBox(TwinState state) {
+  Widget _buildCameraBox(
+    TwinState state,
+    CameraController? recorderCtrl,
+  ) {
     if (state.cameraPreviewPaused && state.cameraRunnerActive) {
       return const Center(
         child: Padding(
@@ -437,8 +791,11 @@ class _MissionRunnerScreenState extends ConsumerState<MissionRunnerScreen> {
       );
     }
 
-    if (_cameraController != null && _cameraController!.value.isInitialized) {
-      return CameraPreview(_cameraController!);
+    final ctrlToShow = (recorderCtrl != null && recorderCtrl.value.isInitialized)
+        ? recorderCtrl
+        : _cameraController;
+    if (ctrlToShow != null && ctrlToShow.value.isInitialized) {
+      return CameraPreview(ctrlToShow);
     }
 
     return Center(
@@ -502,7 +859,7 @@ class _KnobCard extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 15,
+              fontSize: 14,
               fontWeight: FontWeight.w800,
               color: AppColors.textPrimary,
             ),

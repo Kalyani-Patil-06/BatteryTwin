@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import '../models/forecast_result.dart';
@@ -5,16 +6,68 @@ import '../models/lever_action.dart';
 import '../models/mission_contract.dart';
 import '../models/power_fingerprint.dart';
 import '../models/telemetry_sample.dart';
+import 'charging_predictor.dart';
 import 'power_model.dart';
 
 enum PolicyMode {
   unmanaged,
   conventional20Saver,
+  smartReactive,
   batteryTwinMpc,
+}
+
+class EngineConfig {
+  const EngineConfig({
+    this.useCalibration = true,
+    this.useDriftReplan = true,
+    this.useKalman = true,
+    this.useInteractionPenalty = true,
+  });
+
+  final bool useCalibration;
+  final bool useDriftReplan;
+  final bool useKalman;
+  final bool useInteractionPenalty;
 }
 
 class MonteCarloEngine {
   const MonteCarloEngine._();
+
+  static Future<ForecastResult> simulateAsync({
+    required double startingSoc,
+    required MissionContract contract,
+    required PowerFingerprint fingerprint,
+    required NetworkKind networkType,
+    required double ambientTempC,
+    required bool usedHardwareCurrent,
+    PolicyMode policyMode = PolicyMode.batteryTwinMpc,
+    List<LeverAction> appliedLevers = const [],
+    int rollouts = 1000,
+    int stepMinutes = 2,
+    int seed = 42,
+    double extraDriftMultiplier = 1.0,
+    EngineConfig config = const EngineConfig(),
+    ChargingOpportunityDistribution? chargerDistribution,
+  }) {
+    return Isolate.run(
+      () => simulate(
+        startingSoc: startingSoc,
+        contract: contract,
+        fingerprint: fingerprint,
+        networkType: networkType,
+        ambientTempC: ambientTempC,
+        usedHardwareCurrent: usedHardwareCurrent,
+        policyMode: policyMode,
+        appliedLevers: appliedLevers,
+        rollouts: rollouts,
+        stepMinutes: stepMinutes,
+        seed: seed,
+        extraDriftMultiplier: extraDriftMultiplier,
+        config: config,
+        chargerDistribution: chargerDistribution,
+      ),
+    );
+  }
 
   static ForecastResult simulate({
     required double startingSoc,
@@ -29,6 +82,8 @@ class MonteCarloEngine {
     int stepMinutes = 2,
     int seed = 42,
     double extraDriftMultiplier = 1.0,
+    EngineConfig config = const EngineConfig(),
+    ChargingOpportunityDistribution? chargerDistribution,
   }) {
     final rng = math.Random(seed);
     final totalMinutes = contract.totalHorizonMinutes;
@@ -54,7 +109,9 @@ class MonteCarloEngine {
     var totalEnergyWhAcc = 0.0;
 
     // Noise standard deviation widens when hardware current sensor is unavailable
-    final noiseStdRatio = usedHardwareCurrent ? 0.11 : 0.19;
+    // or Kalman smoothing is disabled.
+    final noiseStdRatio =
+        (usedHardwareCurrent ? 0.11 : 0.19) + (config.useKalman ? 0.0 : 0.045);
     const arPhi = 0.72;
     final innovationScale = math.sqrt(1.0 - arPhi * arPhi);
 
@@ -67,10 +124,19 @@ class MonteCarloEngine {
       var survived = true;
       var shutdownAt = totalMinutes.toDouble();
       var rolloutWh = 0.0;
+      final recentMwWindow = <double>[];
+      var smartSaverEngaged = false;
+
+      // WP-7: If learned charger distribution is supplied, sample charger arrival
+      final rolloutChargerMin = (chargerDistribution != null &&
+              chargerDistribution.hasSufficientHistory)
+          ? chargerDistribution.sampleChargerMinute(rng)
+          : totalMinutes;
 
       socMatrix[0][r] = soc;
 
       for (var s = 0; s < numSteps; s++) {
+        final currentMin = (s + 1) * stepMinutes;
         if (!survived) {
           socMatrix[s + 1][r] = 0.0;
           continue;
@@ -85,18 +151,48 @@ class MonteCarloEngine {
             syncDeferred: true,
             analyticsThrottled: true,
           );
+        } else if (policyMode == PolicyMode.smartReactive) {
+          if (smartSaverEngaged) {
+            workload = workload.copyWith(
+              brightness: math.min(workload.brightness, 0.50),
+              gpsHighAccuracy: false,
+              syncDeferred: true,
+              analyticsThrottled: true,
+            );
+          }
         } else if (policyMode == PolicyMode.batteryTwinMpc) {
-          workload = applyLeversToWorkload(workload, appliedLevers, contract.constraints);
+          final activeSet = config.useDriftReplan
+              ? appliedLevers
+              : appliedLevers.take(1).toList();
+          workload =
+              applyLeversToWorkload(workload, activeSet, contract.constraints);
         }
 
-        final meanMw =
-            PowerModel.predictPowerMw(fingerprint, workload) * extraDriftMultiplier;
+        final meanMw = PowerModel.predictPowerMw(
+              fingerprint,
+              workload,
+              useInteractionPenalty: config.useInteractionPenalty,
+            ) *
+            extraDriftMultiplier;
 
         // AR(1) temporally correlated stochastic perturbation
         final z = _gaussian(rng);
         arNoise = arPhi * arNoise + innovationScale * z;
         final noisyMw =
             (meanMw * (1.0 + noiseStdRatio * arNoise)).clamp(60.0, 14000.0);
+
+        if (policyMode == PolicyMode.smartReactive) {
+          recentMwWindow.add(noisyMw);
+          if (recentMwWindow.length > 5) recentMwWindow.removeAt(0);
+          final maMw =
+              recentMwWindow.reduce((a, b) => a + b) / recentMwWindow.length;
+          final remainingWh = (soc / 100.0) * packEnergyWh;
+          final estTteMinutes = (remainingWh / (maMw / 1000.0)) * 60.0;
+          final timeToCharger = math.max(0, totalMinutes - currentMin);
+          if (estTteMinutes < timeToCharger + 15.0) {
+            smartSaverEngaged = true;
+          }
+        }
 
         final stepWh = (noisyMw / 1000.0) * (stepMinutes / 60.0);
         rolloutWh += stepWh;
@@ -116,11 +212,21 @@ class MonteCarloEngine {
         if (soc <= dynamicCutoff) {
           survived = false;
           shutdownCount++;
-          shutdownAt = (s + 1) * stepMinutes.toDouble();
+          shutdownAt = currentMin.toDouble();
           soc = 0.0;
         }
 
         socMatrix[s + 1][r] = soc;
+
+        if (rolloutChargerMin <= currentMin &&
+            survived &&
+            soc >= contract.requiredEndSocPercent) {
+          // Reached sampled charger early — hold SOC at charger arrival for survival check
+          for (var rem = s + 1; rem < numSteps; rem++) {
+            socMatrix[rem + 1][r] = soc;
+          }
+          break;
+        }
       }
 
       if (survived && soc >= contract.requiredEndSocPercent) {
@@ -151,6 +257,7 @@ class MonteCarloEngine {
     final label = switch (policyMode) {
       PolicyMode.unmanaged => 'Unmanaged',
       PolicyMode.conventional20Saver => 'Conventional 20% Saver',
+      PolicyMode.smartReactive => 'Smart Reactive',
       PolicyMode.batteryTwinMpc => 'BatteryTwin MPC',
     };
 
@@ -158,9 +265,11 @@ class MonteCarloEngine {
       0.0,
       (sum, l) => sum + l.comfortCost * 3.2,
     );
-    final comfortScore = policyMode == PolicyMode.conventional20Saver
-        ? 86.0
-        : (100.0 - comfortPenalty).clamp(40.0, 100.0);
+    final comfortScore = switch (policyMode) {
+      PolicyMode.conventional20Saver => 86.0,
+      PolicyMode.smartReactive => 80.0,
+      _ => (100.0 - comfortPenalty).clamp(40.0, 100.0),
+    };
 
     return ForecastResult(
       timeline: timeline,

@@ -177,7 +177,8 @@ class PowerFingerprint {
       calibrationSamples: (map['calibration_samples'] as num?)?.toInt() ?? 0,
       preCalibrationMaePct: (map['pre_mae'] as num?)?.toDouble() ?? 4.8,
       postCalibrationMaePct: (map['post_mae'] as num?)?.toDouble() ?? 1.9,
-      sourceLabel: (map['source_label'] as String?) ?? 'GreenHub Prior',
+      sourceLabel:
+          (map['source_label'] as String?) ?? 'Initial priors, calibrated on-device',
       lastCalibratedAt: DateTime.fromMillisecondsSinceEpoch(
         (map['last_calibrated_ms'] as num?)?.toInt() ??
             DateTime.now().millisecondsSinceEpoch,

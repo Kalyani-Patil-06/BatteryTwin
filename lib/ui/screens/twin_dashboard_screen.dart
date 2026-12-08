@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/state/twin_controller.dart';
 import '../../main.dart';
+import '../widgets/data_source_badge.dart';
 import '../widgets/section_header.dart';
 
 class TwinDashboardScreen extends ConsumerWidget {
@@ -319,10 +320,24 @@ class TwinDashboardScreen extends ConsumerWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 2),
-                const Text(
-                  'Watts over recent samples',
-                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Watts over recent samples',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    DataSourceBadge(
+                      source: state.demoTraceMode
+                          ? DataSourceKind.seededDemoData
+                          : DataSourceKind.measuredLive,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 SizedBox(

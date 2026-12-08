@@ -4,8 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/state/twin_controller.dart';
 import '../../main.dart';
+import '../widgets/ablation_table_widget.dart';
 import '../widgets/comparison_charts_widget.dart';
+import '../widgets/data_source_badge.dart';
+import '../widgets/experiment_results_widget.dart';
+import '../widgets/reliability_diagram_widget.dart';
 import '../widgets/section_header.dart';
+import 'mission_receipt_screen.dart';
+import 'model_card_screen.dart';
 
 class ProofScreen extends ConsumerWidget {
   const ProofScreen({super.key});
@@ -30,7 +36,39 @@ class ProofScreen extends ConsumerWidget {
           title: 'The proof',
           subtitle: 'See what the twin learned and how it performs.',
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton.tonalIcon(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ModelCardScreen(),
+                ),
+              );
+            },
+            icon: const Icon(Icons.fact_check_outlined, size: 17),
+            label: const Text(
+              'Model Card & Provenance',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.mintSoft,
+              foregroundColor: AppColors.primary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // WP-4 Measured Live A/B Results
+        ExperimentResultsWidget(
+          runs: state.experimentRuns,
+          stats: state.experimentStats,
+        ),
+        const SizedBox(height: 12),
 
         // Routine Card
         Card(
@@ -39,13 +77,23 @@ class ProofScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Routine',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Routine',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    DataSourceBadge(
+                      source: profile.usageStatsGranted
+                          ? DataSourceKind.measuredLive
+                          : DataSourceKind.seededDemoData,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -160,13 +208,23 @@ class ProofScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Hourly drain',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Hourly drain',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    DataSourceBadge(
+                      source: state.demoTraceMode
+                          ? DataSourceKind.seededDemoData
+                          : DataSourceKind.measuredLive,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 2),
                 const Text(
@@ -332,20 +390,31 @@ class ProofScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
 
-        // Mission Benchmark Card
+        // Mission Benchmark Card (4 policies including Smart Reactive)
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Mission benchmark',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Mission benchmark',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: 8),
+                    DataSourceBadge(
+                      source: DataSourceKind.simulatedCalibratedTwin,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 2),
                 const Text(
@@ -360,6 +429,14 @@ class ProofScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
 
+        // WP-5 Reliability Diagram & Brier Score
+        ReliabilityDiagramWidget(report: state.backtestReport),
+        const SizedBox(height: 12),
+
+        // WP-6 5-Row Ablation Study
+        AblationTableWidget(rows: bench.ablationRows),
+        const SizedBox(height: 12),
+
         // Prediction Benchmark Card
         Card(
           child: Padding(
@@ -367,13 +444,24 @@ class ProofScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Prediction benchmark',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Prediction benchmark',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: 8),
+                    DataSourceBadge(
+                      source: DataSourceKind.simulatedCalibratedTwin,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 2),
                 const Text(
@@ -386,6 +474,58 @@ class ProofScreen extends ConsumerWidget {
             ),
           ),
         ),
+        const SizedBox(height: 12),
+
+        // WP-9 Mission Receipts Archive
+        if (state.missionReceipts.isNotEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Mission receipts',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...state.missionReceipts.take(5).map(
+                    (r) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        r.triggeredByShutdownGuard
+                            ? Icons.shield_outlined
+                            : Icons.receipt_long_outlined,
+                        color: AppColors.primary,
+                      ),
+                      title: Text(
+                        r.title,
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        '${r.durationMinutes}m • Measured ${r.measuredTotalMwh.round()} mWh • Error ${r.totalErrorPercent.toStringAsFixed(1)}%',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => MissionReceiptScreen(receipt: r),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
       ],
     );
   }

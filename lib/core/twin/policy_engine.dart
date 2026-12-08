@@ -3,6 +3,7 @@ import '../models/lever_action.dart';
 import '../models/mission_contract.dart';
 import '../models/power_fingerprint.dart';
 import '../models/telemetry_sample.dart';
+import 'charging_predictor.dart';
 import 'monte_carlo_engine.dart';
 
 class PolicyPlan {
@@ -177,6 +178,8 @@ class PolicyEngine {
     required bool usedHardwareCurrent,
     double extraDriftMultiplier = 1.0,
     int fullRollouts = 1000,
+    EngineConfig config = const EngineConfig(),
+    ChargingOpportunityDistribution? chargerDistribution,
   }) {
     final baseline = MonteCarloEngine.simulate(
       startingSoc: startingSoc,
@@ -188,6 +191,8 @@ class PolicyEngine {
       policyMode: PolicyMode.unmanaged,
       rollouts: fullRollouts,
       extraDriftMultiplier: extraDriftMultiplier,
+      config: config,
+      chargerDistribution: chargerDistribution,
     );
 
     final allCandidates = buildCandidateLevers(contract, networkType);
@@ -208,6 +213,8 @@ class PolicyEngine {
         appliedLevers: [lever],
         rollouts: 240,
         extraDriftMultiplier: extraDriftMultiplier,
+        config: config,
+        chargerDistribution: chargerDistribution,
       );
       final minsGained =
           (probe.medianTimeToCutoffMinutes - baseline.medianTimeToCutoffMinutes)
@@ -245,6 +252,8 @@ class PolicyEngine {
           appliedLevers: nextSet,
           rollouts: 300,
           extraDriftMultiplier: extraDriftMultiplier,
+          config: config,
+          chargerDistribution: chargerDistribution,
         );
 
         final marginalProb =
@@ -282,6 +291,8 @@ class PolicyEngine {
             appliedLevers: selected,
             rollouts: fullRollouts,
             extraDriftMultiplier: extraDriftMultiplier,
+            config: config,
+            chargerDistribution: chargerDistribution,
           );
 
     // Also annotate advisories with estimated potential gains

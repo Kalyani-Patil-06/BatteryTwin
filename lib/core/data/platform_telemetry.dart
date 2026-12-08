@@ -165,6 +165,46 @@ class PlatformTelemetryBridge {
     } catch (_) {}
   }
 
+  Future<String> getAppPrivateDir() async {
+    try {
+      final path = await _channel.invokeMethod<String>('getAppPrivateDir');
+      if (path != null && path.isNotEmpty) return path;
+    } catch (_) {}
+    return '';
+  }
+
+  Future<void> setKeepScreenOn(bool enabled) async {
+    try {
+      await _channel.invokeMethod('setKeepScreenOn', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  Future<bool> isAirplaneModeOn() async {
+    try {
+      return await _channel.invokeMethod<bool>('isAirplaneModeOn') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> showGuardNotification({
+    required String title,
+    required String body,
+  }) async {
+    try {
+      await _channel.invokeMethod('showGuardNotification', {
+        'title': title,
+        'body': body,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> requestNotificationPermission() async {
+    try {
+      await _channel.invokeMethod('requestNotificationPermission');
+    } catch (_) {}
+  }
+
   Future<void> setAppBrightness(double brightness) async {
     try {
       await ScreenBrightness.instance

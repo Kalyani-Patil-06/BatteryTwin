@@ -25,8 +25,15 @@ class PowerSignalFilter {
   double updateFromHardware({
     required double rawPowerMw,
     required bool isCharging,
+    bool useKalman = true,
   }) {
     if (isCharging || rawPowerMw <= 10.0 || rawPowerMw > 18000.0) {
+      return _estimateMw;
+    }
+
+    if (!useKalman) {
+      _estimateMw = rawPowerMw;
+      _initialized = true;
       return _estimateMw;
     }
 
